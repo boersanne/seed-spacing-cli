@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -e
+[ "$1" = --row ] || { echo "usage: seed-spacing --row CM --in-row CM --area M2"; exit 2; }
+row="$2"; in_row="$4"; area="$6"
+awk -v r="$row" -v i="$in_row" -v a="$area" 'BEGIN{
+  pps=10000.0/(r*i); plants=pps*a
+  printf "plants/m^2     %.2f\n", pps
+  printf "total plants   %.0f\n", plants+0.5
+}'
