@@ -1,9 +1,94 @@
 #!/usr/bin/env bash
+# seed-spacing — calculate seed counts and tray sizes for direct sowing or transplant.
+#
+# Usage:
+#   seed-spacing --crop carrot --area 10
+#   seed-spacing --row 5 --in-row 7.5 --area 12        # custom spacing in cm, area in m²
+#   seed-spacing --list                                  # show built-in crops
 set -e
-[ "$1" = --row ] || { echo "usage: seed-spacing --row CM --in-row CM --area M2"; exit 2; }
-row="$2"; in_row="$4"; area="$6"
-awk -v r="$row" -v i="$in_row" -v a="$area" 'BEGIN{
-  pps=10000.0/(r*i); plants=pps*a
-  printf "plants/m^2     %.2f\n", pps
-  printf "total plants   %.0f\n", plants+0.5
-}'
+
+CROPS_DB="$(dirname "$(readlink -f "$0")")/crops.tsv"
+
+usage() {
+  cat <<'EOF'
+seed-spacing — seed-quantity calculator for direct-sown veg.
+
+USAGE
+  seed-spacing --crop <name> --area <m2> [--seeds-per-hole N]
+  seed-spacing --row <cm> --in-row <cm> --area <m2> [--seeds-per-hole N]
+  seed-spacing --list                                # built-in crop list
+
+OPTIONS
+  --crop, -c            crop name (matches built-in TSV first column)
+  --area, -a            area to plant, in m²
+  --row, -r             row spacing, cm  (overrides crop default)
+  --in-row, -i          in-row spacing, cm  (overrides crop default)
+  --seeds-per-hole, -s  seeds per spot (default 1; 2-3 for thinning)
+  --list, -l            print built-in crops and exit
+  --help, -h            this help
+
+OUTPUT
+  prints rows: spacing, plants, seeds, tray cells (one per spacing scheme).
+EOF
+}
+
+list_crops() {
+  printf "%-20s %-10s %-10s %s\n" CROP "ROW(cm)" "IN-ROW(cm)" "NOTES"
+  while IFS=$'\t' read -r name row inrow notes; do
+    [ "$name" = "name" ] && continue
+    printf "%-20s %-10s %-10s %s\n" "$name" "$row" "$inrow" "$notes"
+  done < "$CROPS_DB"
+}
+
+lookup_crop() {
+  local name="$1"
+  awk -F'\t' -v n="$name" 'tolower($1)==tolower(n){print $2"\t"$3; found=1; exit} END{if(!found)exit 1}' "$CROPS_DB"
+}
+
+# Parse args
+crop="" area="" row="" in_row="" sph=1
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --crop|-c) crop="$2"; shift 2 ;;
+    --area|-a) area="$2"; shift 2 ;;
+    --row|-r) row="$2"; shift 2 ;;
+    --in-row|-i) in_row="$2"; shift 2 ;;
+    --seeds-per-hole|-s) sph="$2"; shift 2 ;;
+    --list|-l) list_crops; exit 0 ;;
+    --help|-h) usage; exit 0 ;;
+    *) echo "unknown arg: $1" >&2; usage; exit 2 ;;
+  esac
+done
+
+if [ -n "$crop" ]; then
+  spacing=$(lookup_crop "$crop") || { echo "unknown crop: $crop" >&2; echo "(see --list for built-ins)" >&2; exit 3; }
+  default_row=$(printf '%s\n' "$spacing" | cut -f1)
+  default_in_row=$(printf '%s\n' "$spacing" | cut -f2)
+  row="${row:-$default_row}"
+  in_row="${in_row:-$default_in_row}"
+fi
+
+if [ -z "$row" ] || [ -z "$in_row" ] || [ -z "$area" ]; then
+  echo "need --row, --in-row, --area (or --crop and --area)" >&2
+  usage
+  exit 2
+fi
+
+# math: plants per m² = 10000 / (row_cm * in_row_cm); total_plants = plants_per_m2 * area
+result=$(awk -v r="$row" -v i="$in_row" -v a="$area" -v s="$sph" 'BEGIN{
+  pps = 10000.0 / (r * i)
+  plants = pps * a
+  seeds = plants * s
+  trays72 = plants / 72
+  trays128 = plants / 128
+  printf "row spacing       %.1f cm\n", r
+  printf "in-row spacing    %.1f cm\n", i
+  printf "area              %.2f m^2\n", a
+  printf "plants/m^2        %.2f\n", pps
+  printf "total plants      %.0f\n", plants + 0.5
+  printf "seeds (sph %d)     %.0f\n", s, seeds + 0.5
+  printf "trays of 72 cells %.2f\n", trays72
+  printf "trays of 128 cells %.2f\n", trays128
+}')
+
+echo "$result"
